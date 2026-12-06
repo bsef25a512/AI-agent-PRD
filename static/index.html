@@ -1,0 +1,57 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI PRD Analyzer</title>
+<style>
+:root{--bg:#f6f7fb;--c:#fff;--t:#1d2433;--m:#667085;--b:#e3e6ee;--p:#4f46e5}
+@media(prefers-color-scheme:dark){:root{--bg:#12141c;--c:#1b1e29;--t:#e8eaf2;--m:#98a0b3;--b:#2a2f3e}}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--t)}
+header{padding:14px 20px;background:var(--p);color:#fff;font-weight:600;font-size:16px}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:14px;margin-bottom:14px}
+input,textarea{width:100%;padding:8px;border:1px solid var(--b);border-radius:6px;background:var(--bg);color:var(--t);font:inherit;margin:4px 0}
+textarea{min-height:150px}button{background:var(--p);color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;font:inherit;margin:3px 3px 3px 0}
+button.s{background:var(--c);color:var(--t);border:1px solid var(--b)}button:disabled{opacity:.5}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}.tabs button{background:var(--c);color:var(--t);border:1px solid var(--b)}.tabs .on{background:var(--p);color:#fff}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.k{font-size:26px;font-weight:700}.m{color:var(--m)}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;color:#fff;margin-right:4px}
+.critical,.Fail{background:#d92d20}.major,.Needs{background:#e8830c}.minor,.Pass{background:#2e9e5b}.n{background:#667085}
+details{border:1px solid var(--b);border-radius:8px;padding:8px 10px;margin:6px 0}summary{cursor:pointer}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--b);padding:5px 7px;text-align:left;vertical-align:top;font-size:13px}
+pre{white-space:pre-wrap;font:13px/1.5 system-ui}.err{color:#d92d20;font-weight:600}
+</style></head><body><header>AI PRD Analyzer, Validator, Tester &amp; Generator</header><main>
+<div class="card"><b>Input</b>
+<input id="name" placeholder="Project name (optional)"><input id="desc" placeholder="Project description (optional)">
+<textarea id="text" placeholder="Paste PRD here, or upload a PDF / DOCX / TXT file"></textarea>
+<input type="file" id="file" accept=".pdf,.docx,.txt">
+<button id="go" onclick="analyze()">Analyze PRD</button><button class="s" onclick="sample()">Load sample PRD</button>
+<span id="st" class="m"></span></div>
+<div id="out" hidden><div class="tabs" id="tabs"></div><div id="view"></div></div>
+</main><script>
+let R=null,tab="Dashboard",T=["Dashboard","Analysis Results","Testing Dashboard","Final PRD","Traceability","Downloads"];
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const tag=(t,c)=>`<span class="tag ${c||t}">${esc(t)}</span>`;
+async function sample(){$("text").value=await (await fetch("/api/sample")).text();$("name").value="Student Portal"}
+async function analyze(){const f=new FormData();f.append("name",$("name").value);f.append("description",$("desc").value);f.append("text",$("text").value);
+ if($("file").files[0])f.append("file",$("file").files[0]);$("go").disabled=true;$("st").className="m";$("st").textContent="Analyzing (several LLM passes, can take 1-3 minutes)...";
+ try{const r=await fetch("/api/analyze",{method:"POST",body:f});const d=await r.json();if(!r.ok)throw new Error(d.detail||"Failed");R=d;$("st").textContent="Done.";$("out").hidden=false;tab="Dashboard";render()}
+ catch(e){$("st").className="err";$("st").textContent=e.message}$("go").disabled=false}
+function render(){$("tabs").innerHTML=T.map(t=>`<button class="${t==tab?"on":""}" onclick="tab='${t}';render()">${t}</button>`).join("");
+ $("view").innerHTML=({Dashboard:dash,"Analysis Results":issues,"Testing Dashboard":tests,"Final PRD":prd,Traceability:trace,Downloads:dl})[tab]()}
+function dash(){const s=R.scores,v=R.validation||{};return `<div class="g">${[["Overall quality",s.overall+"/10"],["Requirements analyzed",s.total],["Requirement avg",s.requirements_avg],["Specification avg",s.specification_avg]].map(x=>`<div class="card"><div class="m">${x[0]}</div><div class="k">${x[1]}</div></div>`).join("")}</div>
+<div class="card"><b>Specification characteristics</b><br>${Object.entries(s.specification).map(([k,x])=>`${k}: <b>${x}/10</b>`).join(" &middot; ")}<p class="m">${esc(s.method)}</p></div>
+<div class="card"><b>Domain:</b> ${esc(R.project.domain)}<br>${esc(R.project.summary)}</div>
+<div class="card"><b>Second validation pass:</b> ${v.passed?tag("Passed","Pass"):tag("Issues found","major")} ${esc(v.summary)}</div>
+<div class="card"><b>Requirements</b><div class="w"><table><tr><th>ID</th><th>Requirement</th><th>Score</th><th>Status</th></tr>${R.requirements.map(r=>`<tr><td>${esc(r.id)}</td><td>${esc(r.text)}</td><td>${r.score}</td><td>${tag(r.status,r.status.split(" ")[0])}</td></tr>`).join("")}</table></div></div>
+<div class="card"><b>Open questions</b><ul>${R.questions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul><b>Assumptions</b><ul>${R.assumptions.map(q=>`<li>${esc(q)}</li>`).join("")}</ul></div>`}
+function issues(){const C=["ambiguous","inconsistent","missing","incomplete","untestable","feasibility","duplicate"];
+ return C.map(c=>{const L=R.issues.filter(i=>i.category==c);return `<div class="card"><b>${c[0].toUpperCase()+c.slice(1)} (${L.length})</b>${L.map(i=>`<details><summary>${tag(i.severity)} ${esc(i.requirement_id)}: ${esc((i.original||"").slice(0,90))}</summary>
+<p><b>Original:</b> ${esc(i.original)}</p><p><b>Category:</b> ${esc(i.category)} ${i.confirmation?"("+esc(i.confirmation)+" - confirm with stakeholders)":""}</p><p><b>Explanation:</b> ${esc(i.explanation)}</p><p><b>Missing info:</b> ${esc(i.missing_info)}</p>
+<p><b>Suggested correction:</b> ${esc(i.suggested_correction)}</p><p><b>Corrected requirement:</b> ${esc(i.corrected_text)}</p><p><b>Related:</b> ${esc((i.related_ids||[]).join(", ")||"-")}</p></details>`).join("")||'<div class="m">None found</div>'}</div>`}).join("")}
+function tests(){return `<div class="card"><p class="m">${esc(R.disclaimer)}</p><div class="w"><table><tr><th>Test Case ID</th><th>Requirement ID</th><th>Type</th><th>Test Scenario</th><th>Preconditions</th><th>Test Input</th><th>Expected Result</th><th>Status</th></tr>
+${R.tests.map(t=>`<tr><td>${esc(t.id)}</td><td>${esc(t.requirement_id)}</td><td>${esc(t.type)}</td><td>${esc(t.scenario)}</td><td>${esc(t.preconditions)}</td><td>${esc(t.input)}</td><td>${esc(t.expected)}</td><td>${esc(t.status)}</td></tr>`).join("")}</table></div></div>`}
+function prd(){return `<div class="card"><pre>${esc(R.prd_markdown)}</pre></div>`}
+function trace(){return `<div class="card w"><table><tr><th>Original Req ID</th><th>Identified Issue</th><th>Corrected Req ID</th><th>Test Case IDs</th><th>Status</th></tr>${R.traceability.map(x=>`<tr><td>${esc(x.original_id)}</td><td>${esc(x.issue)}</td><td>${esc(x.corrected_id)}</td><td>${esc((x.tests||[]).join(", "))}</td><td>${esc(x.status)}</td></tr>`).join("")}</table></div>`}
+function dl(){const K=[["report","Complete PRD Analysis Report"],["prd","Corrected and Improved PRD"],["tests","Requirements Test Cases"],["trace","Requirements Traceability Matrix"]];
+ return K.map(k=>`<div class="card"><b>${k[1]}</b><br>${["pdf","docx","txt"].map(f=>`<button class="s" onclick="down('${k[0]}','${f}')">${f.toUpperCase()}</button>`).join("")}</div>`).join("")}
+async function down(kind,fmt){const r=await fetch("/api/download",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind,fmt,result:R})});
+ if(!r.ok){alert("Download failed");return}const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=kind+"."+fmt;a.click()}
+</script></body></html>

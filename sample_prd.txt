@@ -1,0 +1,16 @@
+Student Portal PRD
+Overview: A web portal for university students and staff to view grades and register for courses.
+FR-1: The system should quickly display student information.
+FR-2: Students can register for courses.
+FR-3: The system shall allow students to register for a maximum of 5 courses per semester.
+FR-4: Students may register for up to 7 courses per semester.
+FR-5: The portal must be user-friendly and easy to use.
+FR-6: The system shall send notifications.
+FR-7: Admins can edit grades.
+FR-8: Staff can edit grades only for their own courses.
+FR-9: The system will be secure and handle a large number of users.
+FR-10: The system shall let learners view their transcript.
+FR-11: The system shall let students view their transcript.
+FR-12: Users log in using a password.
+NFR-1: The system shall be available 24/7 with no downtime.
+NFR-2: The portal should be efficient and have sufficient performance.
