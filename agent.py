@@ -1,9 +1,16 @@
 """Modules 2-5: requirement extraction/analysis, testing engine, PRD generator, self-validation.
 Scores are computed HERE from the LLM's 0/1/2 ratings, not invented by the LLM."""
-import os, json, re
-from anthropic import Anthropic
+import time
+import os
+import json
+import re
+from google import genai
+from google.genai import types
+from dotenv import load_dotenv
 
-MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+load_dotenv()
+
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 GOOD = ["feasible", "complete", "unambiguous", "correct", "consistent", "traceable", "verifiable"]  # 7 characteristics of good requirements
 SPEC = ["correct", "unambiguous", "traceable", "modifiable"]  # 4 characteristics of a specification
 CATS = "ambiguous|inconsistent|missing|incomplete|untestable|feasibility|duplicate"
@@ -14,23 +21,90 @@ class AgentError(Exception): pass
 SYSTEM = f"""You are a senior Software Requirements Engineer. Judge every requirement against the 7 characteristics of good requirements ({', '.join(GOOD)}) and the PRD as a specification against the 4 specification characteristics ({', '.join(SPEC)}; 'modifiable' = atomic, uniquely identified, non-redundant, easy to change).
 Rules: understand the domain first; analyze requirements individually and together; never silently invent requirements, thresholds, or business rules (use placeholders like [TBD - stakeholder to confirm] and list them as open questions); separate DEFINITE missing requirements from POTENTIAL ones needing confirmation; only suggest scope-relevant additions; preserve original intent; distinguish genuine defects from optional improvements. Respond with ONLY valid JSON, no prose or code fences."""
 
+
 def _client():
-    if not os.getenv("ANTHROPIC_API_KEY"):
-        raise AgentError("ANTHROPIC_API_KEY is not set. Add it to your .env file.")
-    return Anthropic()
+    api_key = os.getenv("GEMINI_API_KEY")
+
+    if not api_key:
+        raise AgentError(
+            "GEMINI_API_KEY is not set. Add it to your .env file."
+        )
+
+    return genai.Client(api_key=api_key)
+
 
 def _call(task, payload):
-    for attempt in range(2):
+    for attempt in range(3):
         try:
-            r = _client().messages.create(model=MODEL, max_tokens=16000, system=SYSTEM,
-                messages=[{"role": "user", "content": task + "\n\n" + payload}])
-        except AgentError: raise
+            client = _client()
+
+            response = client.models.generate_content(
+                model=MODEL,
+                contents=task + "\n\n" + payload,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM,
+                    max_output_tokens=16000,
+                    response_mime_type="application/json",
+                    temperature=0.2
+                )
+            )
+
+            if not response.text:
+                raise AgentError("Gemini returned an empty response.")
+
+            t = re.sub(
+                r"^```(?:json)?|```$",
+                "",
+                response.text.strip(),
+                flags=re.M
+            ).strip()
+
+        except AgentError:
+            raise
+
         except Exception as e:
-            raise AgentError(f"LLM API error: {e}")
-        t = re.sub(r"^```(?:json)?|```$", "", r.content[0].text.strip(), flags=re.M).strip()
-        try: return json.loads(t)
+            error_message = str(e).upper()
+
+            temporary_error = any(
+                code in error_message
+                for code in [
+                    "503",
+                    "429",
+                    "500",
+                    "UNAVAILABLE",
+                    "RESOURCE_EXHAUSTED",
+                    "INTERNAL"
+                ]
+            )
+
+            if temporary_error and attempt < 2:
+                wait_time = 2 ** (attempt + 1)
+
+                print(
+                    f"Gemini temporarily unavailable. "
+                    f"Retrying in {wait_time} seconds..."
+                )
+
+                time.sleep(wait_time)
+                continue
+
+            raise AgentError(f"Gemini API error: {e}")
+
+        try:
+            return json.loads(t)
+
         except json.JSONDecodeError:
-            if attempt: raise AgentError("The model returned an incomplete or invalid analysis. Try again or shorten the PRD.")
+            if attempt == 2:
+                raise AgentError(
+                    "Gemini returned incomplete or invalid JSON. "
+                    "Try again or shorten the PRD."
+                )
+
+            print("Invalid JSON received. Retrying...")
+
+    raise AgentError("Gemini analysis failed after multiple attempts.")
+
+
 
 def _score(reqs):
     for r in reqs:
